@@ -1,6 +1,8 @@
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters, ConversationHandler
 import json, os
+from threading import Thread
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
 users = {}
 rooms = {}
@@ -20,6 +22,18 @@ def save():
 
 ASK_NAME = 1
 ASK_PHONE = 2
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"MicCinema Bot is running")
+    def log_message(self, *args):
+        pass
+
+def keep_alive():
+    port = int(os.environ.get("PORT", 10000))
+    Thread(target=lambda: HTTPServer(("0.0.0.0", port), Handler).serve_forever(), daemon=True).start()
 
 def main_menu():
     keyboard = [
@@ -151,12 +165,23 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def join_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Use: /join CINEMA-MIC0001")
+        await update.message.reply_text("Use: /join CINEMA-MIC-0001")
         return
-    code = context.args[0].upper()
-    if code not in rooms:
-        await update.message.reply_text("Room not found. Check the code.")
+    typed = context.args[0].upper().strip()
+    typed_clean = typed.replace("-", "").replace(" ", "").replace("_", "")
+    found_code = None
+    for code in rooms.keys():
+        code_clean = code.replace("-", "").replace(" ", "").replace("_", "")
+        if code_clean == typed_clean:
+            found_code = code
+            break
+        if code_clean == "CINEMA" + typed_clean:
+            found_code = code
+            break
+    if found_code is None:
+        await update.message.reply_text("Room not found. Check the code. Example: /join CINEMA-MIC-0001")
         return
+    code = found_code
     if update.effective_user.id not in rooms[code]["members"]:
         rooms[code]["members"].append(update.effective_user.id)
     save()
@@ -175,7 +200,8 @@ async def receive_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
     kb = [[InlineKeyboardButton("PLAY", callback_data="play")]]
     await update.message.reply_text("Movie saved to " + code + " Share code: " + code + " Tap PLAY when everyone is in.", reply_markup=InlineKeyboardMarkup(kb))
 
-app = ApplicationBuilder().token("PASTE YOUR TOKEN HERE").build()
+TOKEN = os.environ.get("BOT_TOKEN", "YOUR_BOT_TOKEN")
+app = ApplicationBuilder().token(TOKEN).build()
 
 conv = ConversationHandler(
     entry_points=[CommandHandler("start", start)],
@@ -192,4 +218,5 @@ app.add_handler(CommandHandler("join", join_cmd))
 app.add_handler(MessageHandler(filters.VIDEO, receive_video))
 
 print("Mic Cinema Bot is running...")
+keep_alive()
 app.run_polling()
